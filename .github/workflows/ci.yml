@@ -13,15 +13,64 @@ concurrency:
   cancel-in-progress: true
 jobs:
   check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The development container on both architectures that developers use:
+    # amd64, and arm64 (Apple silicon Macs run the arm64 image). Each is built
+    # and checked natively on its own runner, Xdebug build and Trivy included.
+    name: check (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build the development container
         run: docker build --pull -f .devcontainer/Dockerfile -t php-dev:ci .
-      - name: Check non-root user and VS Code Server prerequisite
+      - name: Check non-root user, architecture and VS Code Server prerequisite
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
-          docker run --rm php-dev:ci sh -ec 'test "$(id -u)" -ne 0; test -r /usr/lib/libstdc++.so.6'
+          docker run --rm -e ARCH php-dev:ci sh -ec '
+            test "$(id -u)" -ne 0
+            test "$(id -un)" = vscode
+            case "$ARCH" in amd64) test "$(uname -m)" = x86_64 ;; arm64) test "$(uname -m)" = aarch64 ;; *) exit 1 ;; esac
+            test -r /usr/lib/libstdc++.so.6
+            php -m | grep -qx Xdebug
+          '
+      - name: Check bundled tools, Git defaults and Live Share libraries
+        run: |
+          docker run --rm php-dev:ci bash -ec '
+            git --version
+            gh --version
+            ssh -V
+            less --version | head -n 1
+            curl --version | head -n 1
+            # Native libraries of the Live Share agent (.NET): OpenSSL, Kerberos, zlib, ICU.
+            apk info -e icu-libs icu-data-full krb5-libs libssl3 zlib libgcc libstdc++
+            test -e /usr/lib/libgssapi_krb5.so.2
+            ls /usr/lib/libicuuc.so.* > /dev/null
+            # /etc/gitconfig: system defaults and the github.com SSH-to-HTTPS rule.
+            test "$(git config --system init.defaultBranch)" = main
+            test "$(git config --system core.quotepath)" = false
+            test "$(git ls-remote --get-url git@github.com:owner/repo.git)" = https://github.com/owner/repo.git
+            test "$(GIT_CONFIG_SYSTEM=/etc/devcontainer/gitconfig-ssh git ls-remote --get-url git@github.com:owner/repo.git)" = git@github.com:owner/repo.git
+            # github.com host keys, checked against the documented fingerprints.
+            ssh-keygen -lf /etc/ssh/ssh_known_hosts > /tmp/github-fingerprints
+            grep -qF "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU" /tmp/github-fingerprints
+            grep -qF "SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM" /tmp/github-fingerprints
+            grep -qF "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s" /tmp/github-fingerprints
+            test "$(wc -l < /tmp/github-fingerprints)" = 3
+            # Shell history directory and time zone data.
+            test -w /commandhistory
+            test "$(TZ=Asia/Tokyo date +%Z)" = JST
+          '
       - name: Install locked dependencies and check PHP
         run: |
           docker run --rm --user "$(id -u):$(id -g)" -e COMPOSER_HOME=/tmp/composer \
@@ -35,7 +84,7 @@ jobs:
       - name: Scan container OS and language packages
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          version: v0.76.2
+          version: v0.77.0
           image-ref: php-dev:ci
           trivy-config: .trivy.yaml
           scanners: vuln
@@ -44,3 +93,58 @@ jobs:
           exit-code: '1'
           format: table
           cache: 'false'
+      - name: Start the Dev Container from devcontainer.json
+        # Builds and starts the container the way VS Code does (UID update,
+        # history volume, TZ, postCreateCommand) and checks it as the remote user.
+        uses: devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca # v0.3
+        with:
+          push: never
+          runCmd: |
+            set -eu
+            test "$(id -un)" = vscode
+            test "$(id -u)" = "$(stat -c %u /workspaces/devcontainer-php)"
+            test -n "$TZ"
+            date
+            test -w /commandhistory
+            touch /commandhistory/.bash_history
+            bash -ic 'test "$HISTFILE" = /commandhistory/.bash_history && type gs' < /dev/null
+            gh --version
+            composer check
+
+  host:
+    # Hosts that check out the repository without the container. Every file must
+    # be checked out with LF line endings whatever core.autocrlf says, and the
+    # locked Composer tools must run on the host's own PHP.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Every file is checked out with LF line endings
+        # .gitattributes decides; only *.bat / *.cmd may use CRLF.
+        run: |
+          wrong=$(git ls-files --eol | grep -Ev '^i/(lf|none|-text) +w/(lf|none|-text) ' | grep -Ev '\.(bat|cmd)$' || true)
+          if [ -n "$wrong" ]; then
+            printf '%s\n' "$wrong"
+            exit 1
+          fi
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          coverage: none
+          tools: composer:v2
+      - name: Install locked dependencies
+        run: |
+          composer validate --strict
+          composer check-platform-reqs --lock
+          composer install --no-interaction --prefer-dist
+      - name: Tests, static analysis and coding standard
+        run: composer check

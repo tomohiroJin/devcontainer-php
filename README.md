@@ -2,6 +2,7 @@
 
 PHP の基本構文・FizzBuzz・デザインパターンを学ぶための DevContainer です。
 PHP 8.5 / Composer 2 / PHPUnit 13 / PHPStan 2 / PHP CS Fixer 3 / Xdebug 3 を使用します。
+コンテナには Live Share・GitHub CLI（`gh`）・Git・OpenSSH クライアントも入っており、ひとりがホストになってほかの人がゲストとして参加する共同編集にも使えます。
 採用バージョンと検証結果は [環境更新・セキュリティ記録](docs/maintenance.md) を参照してください。
 
 ## セットアップ
@@ -18,6 +19,56 @@ code .
 `vscode` ユーザーで起動し、`.devcontainer/post-create.sh` が PHP の版と Composer ファイルの整合性を確認してから、ロック済みの開発依存を導入します。
 同じ初期化スクリプトを CI でも実行します。
 起動時の alias 追記や常駐サーバーは不要です。Dockerfile を更新した場合は **Rebuild Container** を実行してください。
+
+ホストの OS による違い:
+
+- **macOS**: Apple シリコンでは arm64、Intel では amd64 のイメージがビルドされます。どちらも CI でビルドと全チェック（Xdebug のビルド、Trivy を含む）を実行しています。
+- **Windows**: Docker Desktop の WSL 2 バックエンドを使います。リポジトリは WSL 側（例: `~/src`）にクローンして `code .` で開くか、**Dev Containers: Clone Repository in Container Volume** を使うと、ファイル操作が速くなります。Windows 側（`C:\`）に置いたままでも動作しますが、遅くなります。
+- **改行コード**: `.gitattributes` で全ファイルを LF に固定しています（`.bat` / `.cmd` を追加する場合だけ CRLF）。`core.autocrlf` の設定に関係なく、Windows でも LF でチェックアウトされます（CI で確認）。
+- **`vendor/`**: コンテナとホストで同じディレクトリを共有します。ホストの PHP で `composer install` した場合も、コンテナでは作成時に `post-create.sh` がロックファイルから導入し直します。
+
+### GitHub Codespaces
+
+GitHub のリポジトリページで **Code → Codespaces → Create codespace** を実行すると、同じ Dockerfile と `devcontainer.json` で環境が作られます（2 コア / 4GB 以上、`hostRequirements`）。作成後に README が開き、`post-create.sh` が依存を導入します。
+
+## Live Share で共同編集する
+
+コンテナには **Live Share**（`ms-vsliveshare.vsliveshare`）を導入しています。誰かひとりがホストになり、ほかの人はゲストとして参加します。ホストは、手元の Dev Container（macOS / Windows / Linux）でも、GitHub Codespaces でも構いません。
+
+ホストの手順:
+
+1. 上の手順で Dev Container（または Codespace）を開き、初期化の完了を待ちます。
+2. コマンドパレットから **Live Share: Start Collaboration Session** を実行し、GitHub か Microsoft のアカウントでサインインします。
+3. 表示された招待リンクをゲストに共有します。
+4. ゲストの参加時にはホストの承認が必要です（`liveshare.guestApprovalRequired: true`）。
+
+ゲスト側に必要なのは Live Share 拡張を入れた VS Code（またはブラウザー）だけで、Docker や PHP は不要です。ゲストの OS も問いません。補完・診断（Intelephense / PHPStan）は、ホストのコンテナの拡張から提供されます。
+
+- `.vsls.json` により、`.env` 系のファイル（`.env.example` を除く）はゲストに公開されません。`.gitignore` の対象（`vendor/` など）はツリーに表示しません。
+- ゲストにデバッグやタスクの操作を許可する設定は、既定（無効）のままです。必要なセッションでだけホストが許可してください。ターミナルは読み取り専用で共有されます。
+- コミットと push はホストが行います。Git と GitHub への認証はホストのコンテナのものを使います（[Git と GitHub CLI](#git-と-github-cli)）。
+- 保存時の整形（PHP CS Fixer）は、ゲストの保存では動かない可能性があります。コミット前にホストが `composer format` または `composer check` を実行してください。
+
+**注意（Alpine / musl）**: このコンテナは Alpine Linux（musl）です。VS Code Server は Alpine に対応していますが、公式の対応表で動作確認済みとされているのは x86_64 だけで、arm64（Apple シリコン）は記載がありません。Live Share は .NET で動くエージェントを使うため、必要なネイティブライブラリ（ICU・Kerberos・OpenSSL・zlib・libstdc++）はイメージに入れ、CI で存在を確認していますが、**Live Share のセッションそのものは実機で未検証**です。共有を開始できない場合は、ホストを GitHub Codespaces（x86_64）に切り替えるか、Issue で報告してください。調査の詳細は [環境更新・セキュリティ記録](docs/maintenance.md#live-share-と-alpine-musl) を参照してください。
+
+## Git と GitHub CLI
+
+コンテナには Git、OpenSSH クライアント、**GitHub CLI（`gh`）**、curl、less、bash の補完が入っています。いずれも Alpine の署名付きパッケージです（`gh` を Alpine のパッケージにした理由は [記録](docs/maintenance.md#github-cli-の導入元) を参照）。
+
+- **名前とメールアドレス**: VS Code がホストの `~/.gitconfig` をコンテナにコピーします。ホストで未設定の場合（Windows で設定が WSL と Windows の片側にしかない場合、`~/.config/git/config` や `[include]` に書いている場合を含む）は、コンテナで `git config --global user.name` / `user.email` を設定してください。コンテナを作り直すと消えるので、ホスト側にも設定しておくと確実です。
+- **HTTPS の認証**: VS Code がホストの認証情報をコンテナに中継します。うまくいかないときは、コンテナで次を実行すると、Git が `gh` の認証を使います。Codespaces では認証情報が最初から用意されています。
+
+  ```bash
+  gh auth login --hostname github.com --git-protocol https --web
+  gh auth setup-git
+  ```
+
+  トークンはコンテナ内の `~/.config/gh/hosts.yml` に保存され、コンテナを作り直すと消えます。使い終わったら `gh auth logout` で消せます。
+- **SSH でクローンした場合**: `/etc/gitconfig` で `git@github.com:` の URL を HTTPS に読み替えます。ホストに SSH エージェントがなくても、上の HTTPS の認証で push できます。`.git/config` の URL は書き換えないので、ホスト側は SSH のままです。`git remote -v` は読み替え後の URL を表示します。
+- **コンテナでも SSH を使う場合**: ホストの SSH エージェントに鍵を登録したうえで（Windows は `ssh-agent` サービスを起動、macOS は `ssh-add --apple-use-keychain`、Linux は `eval "$(ssh-agent -s)"`）、`export GIT_CONFIG_SYSTEM=/etc/devcontainer/gitconfig-ssh` を設定します。github.com のホスト鍵は `/etc/ssh/ssh_known_hosts` に登録済みで、初回接続の確認は出ず、別の鍵を出すサーバーは拒否されます。指紋は CI が [GitHub の公式の値](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints) と照合します。
+- **既定値**: 日本語のファイル名をそのまま表示（`core.quotepath=false`）、`init.defaultBranch=main`、`diff.algorithm=histogram` など。ホストからコピーされた `~/.gitconfig` とリポジトリの設定が優先されます。どの設定が効いているかは `git config --list --show-origin` で確認できます。
+- **シェルの履歴**: 名前付きボリューム（`/commandhistory`）に保存するので、コンテナを作り直しても残ります。エイリアスは `gs`（`git status --short --branch`）、`gd`（`git diff`）、`gl`（`git log` の 1 行グラフ表示）です。
+- **タイムゾーン**: ホストに環境変数 `TZ` があればその値、なければ `Asia/Tokyo` です。PHP の `date.timezone` は設定していないため、PHP の日付関数は従来どおり UTC です。
 
 ## 開発コマンド
 
@@ -68,8 +119,9 @@ XDEBUG_MODE=debug XDEBUG_TRIGGER=1 php vendor/bin/phpunit --filter SampleTest
 | `junstyle.php-cs-fixer` | ロック済み PHP CS Fixer を保存時に実行。整形はこの拡張に統一 |
 | `SanderRonde.phpstan-vscode` | ローカル PHPStan によるプロジェクト解析。Pro 機能は使用しない |
 | `recca0120.vscode-phpunit` | PHPUnit テスト探索・実行 |
+| `ms-vsliveshare.vsliveshare` | Live Share のホスト。ゲストはホストのコンテナの拡張（補完・診断）を使う |
 
-ホスト側には `ms-vscode-remote.remote-containers` を推奨しています。
+ホスト側には `ms-vscode-remote.remote-containers` と `ms-vsliveshare.vsliveshare`（ゲストとして参加する場合）を推奨しています。
 Intelephense の有料機能を含め、有料ライセンスはこのワークフローに必須ではありません。
 PHP_CodeSniffer / Psalm も一般的な選択肢ですが、今回は整形を PHP CS Fixer、型解析を PHPStan に統一しています。
 
@@ -80,7 +132,7 @@ PHP_CodeSniffer / Psalm も一般的な選択肢ですが、今回は整形を P
 - `MS-CEINTL.vscode-language-pack-ja`：日本語 UI
 - Composer 支援拡張：CLI と VS Code タスクで十分でない場合のみ、公開元・保守状況を確認して導入
 
-テーマ、Live Share、Excel 閲覧、Apache 支援、複数の Git 履歴拡張は既定から外しています。
+テーマ、Excel 閲覧、Apache 支援、複数の Git 履歴拡張は既定から外しています。
 拡張は Marketplace の公開元と更新状況を確認して更新してください。拡張自体は Composer の監査対象ではありません。
 
 ## 再現性と更新
@@ -101,7 +153,8 @@ docker build --pull --no-cache -f .devcontainer/Dockerfile -t php-dev:local .
 trivy image --scanners vuln --severity HIGH,CRITICAL --exit-code 1 php-dev:local
 ```
 
-CI は同じ Dockerfile をビルドし、品質チェックと Composer / Trivy の脆弱性チェックを行います。
+CI は同じ Dockerfile を amd64（`ubuntu-latest`）と arm64（`ubuntu-24.04-arm`）でビルドし、品質チェックと Composer / Trivy の脆弱性チェック、同梱ツール（Git / GitHub CLI / ホスト鍵 / Live Share の前提ライブラリ）の確認、`devcontainer.json` からの起動を行います。
+Windows / macOS では、LF でのチェックアウトと、ホストの PHP 8.5 での `composer check` を実行します。
 コンテナに開発依存は含めないため、Composer 依存は別途 `composer audit --locked` で確認します。
 検出結果は無視せず、修正または期限付きの例外判断を行ってください。
 
