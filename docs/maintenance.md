@@ -88,3 +88,97 @@ CI は週次と push / PR 時に実行し、HIGH/CRITICAL は未修正分も含�
 - `push` の CI 対象を `main` に限定し、PR ブランチの二重実行を防止。
 - Trivy の期限付き例外手順と、sudo を使用しない追加パッケージの管理方法を README に明記。現在の例外は 0 件。
 - 修正後イメージの **54 OS パッケージ**を再スキャンして検出 **0 件**。時刻・イメージ ID・検査時点の OS 版は `security-scan.json` に記録。
+
+## 2026-12-16 の更新（Issue #21）
+
+[devcontainer-typescript](https://github.com/tomohiroJin/devcontainer-typescript) と [devcontainer-python](https://github.com/tomohiroJin/devcontainer-python) で行った Live Share のホスト構成・GitHub CLI・ローカルホスト対応を、このリポジトリに合わせて取り込みました。調査日は 2026-12-16 です。
+
+### 採用版
+
+| 対象 | 採用版 | 方針 |
+| --- | --- | --- |
+| PHP | 8.5.13 | `php:8.5-cli-alpine` の digest を更新。8.6 は見送り（下記） |
+| OS | Alpine 3.25 系（調査時 3.25.1） | 公式イメージの 8.5 系列が Alpine 3.25 に移行済み。`apk upgrade` は従来どおり |
+| Composer | 2.11.4 | 公式イメージの digest を固定（Dependabot #17 の 2.11.2 より新しい） |
+| Xdebug | 3.5.3（変更なし） | 安定版の最新。PHP 8.5 まで対応 |
+| PHPUnit | 13.5.4 | `composer.json` の下限を `^13.5` に更新（Dependabot #20 の 13.5.1 より新しい） |
+| PHPStan | 2.4.0 | 下限を `^2.4` に更新（Dependabot #19 と同じ版） |
+| PHP CS Fixer | 3.95.33 | Dependabot #18 と同じ版 |
+| GitHub CLI | Alpine の `github-cli`（調査時 2.106.0） | 下記「GitHub CLI の導入元」 |
+| Trivy | 0.77.0 | 2026-12-01 公開の最新版。公式リリースのチェックサムを確認 |
+| GitHub Actions | checkout 7.0.1、trivy-action 0.36.0、devcontainers/ci 0.3、setup-php 2.40.0 | すべてコミット SHA で固定 |
+
+Composer の依存は `composer update --with-all-dependencies` で更新しました。間接依存では Symfony 8.1 → 8.2、`ergebnis/agent-detector` 2 → 3（PHP CS Fixer の指定範囲内）などが更新され、`myclabs/deep-copy` が不要になりました。
+
+### PHP 8.6 の見送り（Dependabot #12）
+
+- PHP 8.6.0 は 2026-11-17 に公開された安定版です（php-src のタグ `php-8.6.0`）。
+- Xdebug の安定版 3.5.3 は PHP 8.5 までの対応で（`package.xml` の上限 8.5.99）、PHP 8.6 に対応する 3.6 系は 3.6.0alpha1（2026-09-08）だけです。#12 の CI も Xdebug の `configure` で `Need a PHP version >= 8.0.0 and < 8.6.0 (found 8.6.0)` となり失敗しています。
+- PHPUnit 13.5（`php >=8.4.1`）、PHPStan 2.4、PHP CS Fixer 3.95 の Composer 上の制約は 8.6 を拒否しませんが、デバッグ機能を失うため移行しません。
+- PHP 8.5 は 2027 年末まで通常サポート、2029 年末までセキュリティサポートです。Xdebug 3.6 の安定版が出た時点で、`composer.json` の `php` 制約・README・VS Code の `intelephense.environment.phpVersion` と合わせて移行します。
+
+### Live Share と Alpine (musl)
+
+このイメージは Alpine Linux（musl）です。Live Share のホストとして動くかを、到達できる一次資料で調べました。learn.microsoft.com と VS Code Marketplace はこの調査環境から取得できなかったため、GitHub 上の公式リポジトリを参照しています。
+
+| 資料 | 内容 |
+| --- | --- |
+| [VS Code の Remote Development の Linux 前提条件](https://github.com/microsoft/vscode-docs/blob/main/docs/remote/linux.md)（2026-12-15 承認版） | Alpine 3.22 以降は Dev Containers / WSL で対応。動作確認済みの一覧は **Alpine Linux 64-bit x86** だけで、arm64 の記載はない。必要なのは `musl libgcc libstdc++`。拡張のネイティブコードは glibc 依存で動かない場合があるとの注意 |
+| [VS Code の Alpine 用ビルド定義](https://github.com/microsoft/vscode/tree/main/build/azure-pipelines/alpine) | VS Code Server は `alpine-x64` と `alpine-arm64` の両方がビルドされている。拡張の配布対象も `alpine-x64` / `alpine-arm64` に分かれる |
+| [VS Code の拡張の対象プラットフォーム判定](https://github.com/microsoft/vscode/blob/main/src/vs/platform/extensionManagement/common/extensionManagement.ts)（`isTargetPlatformCompatible`） | プラットフォーム別に配布される拡張は、`alpine-*` 向けの版がないと Alpine には導入されない（`linux-x64` 版は代わりにならない） |
+| [Live Share の旧ドキュメント（Linux）](https://github.com/MicrosoftDocs/live-share/blob/ebf8261d2b3f0801e4baea5a36ec339687715e0a/docs/reference/linux.md)（2022-01 版、2023-04 にリポジトリから削除） | .NET の前提ライブラリとして、Alpine では `openssl1.1 icu krb5 zlib` を記載。前提ライブラリの導入スクリプトも `apk` に対応していた（削除時の説明は「Live Share にはもう不要」） |
+| [devcontainers/features の common-utils](https://github.com/devcontainers/features/blob/main/src/common-utils/main.sh) と [`base:alpine` イメージ](https://github.com/devcontainers/images/tree/main/src/base-alpine) | Alpine に `libgcc libstdc++ krb5-libs libintl zlib` などの .NET 向けライブラリを入れる。`base:alpine` は amd64 / arm64 で公開 |
+
+判断:
+
+- Live Share のエージェントが必要とするライブラリ（ICU・Kerberos・OpenSSL・zlib・libstdc++）は Alpine のパッケージで揃うため、`icu-libs icu-data-full krb5-libs libssl3 zlib libgcc libstdc++` を明示して導入しました（`libssl1.1` は Alpine 3.19 以降にないため、現行の .NET が使う `libssl3`）。`icu-data-full` は日本語を含むロケールのデータで、約 30MB 増えます。CI がこれらの存在を amd64 / arm64 で確認します。
+- **Live Share 拡張に `alpine-x64` / `alpine-arm64` 向けの版があるか（musl 用のエージェントを同梱しているか）は、Marketplace に到達できず確認できていません。** 旧ドキュメントと前提スクリプトは Alpine を対象にしていましたが、現行の拡張での対応は未確認です。
+- glibc 互換層 `gcompat` は、glibc 向けの .NET を動かす手段として信頼できないため入れていません。
+- 以上から、ベースイメージは Alpine のまま変更していません。Debian 系（`php:8.5-cli-trixie` など）への変更は、Xdebug のビルド手順の見直し、Trivy の基準（2026-11-05 の比較で Debian 13 ベースには修正版のない HIGH/CRITICAL が 44 件）、イメージサイズの増加を伴うため、実機での確認結果を見て別途判断します。
+
+実機で確認する項目（未検証）:
+
+1. amd64 の Docker（Linux / Intel Mac / Windows）と Apple シリコンの Mac で Dev Container を開き、Live Share 拡張が導入されること（拡張機能ビューで「このプラットフォームでは利用できません」と表示されないこと）。
+2. **Live Share: Start Collaboration Session** で共有を開始でき、別アカウントのゲストが参加時に承認を求められること。
+3. ゲストで PHP ファイルの補完・PHPStan の診断が表示され、`.env` が見えないこと。
+4. GitHub Codespaces（x86_64）で 1.〜3. を確認すること。
+
+### GitHub CLI の導入元
+
+| 候補 | 版（2026-12-16） | 検証 | 更新 |
+| --- | --- | --- | --- |
+| Alpine の `github-cli`（community） | Alpine 3.25: 2.106.0（3.24 では 2.97.0 のまま） | Alpine の署名鍵で apk が検証。amd64 / arm64 とも同じ手順 | ベースイメージの更新と `apk upgrade` で追従。Alpine の安定版の間は版が固定され、修正は再ビルドで入る |
+| GitHub の公式リリース（tar.gz） | 2.107.0（2026-12-10） | 公式の `checksums.txt` の SHA-256 をアーキテクチャごとに Dockerfile に固定（静的リンクの Go バイナリで musl でも動く） | Dependabot の対象外。版と 2 つの SHA-256 を手動で更新 |
+
+公式リリースとの差は 1 つの minor 版だけで、署名の検証と更新を Alpine のパッケージ管理に任せられるため、Alpine の `github-cli` を採用しました。devcontainer-typescript で公式の apt リポジトリを使ったのは Debian の `gh` が大きく遅れているためで、Alpine 3.25 にはこの事情がありません。Alpine 3.24 で 2.97.0 に留まったように安定版の間は版が進まないため、Alpine の版が公式から大きく遅れ、必要な機能が使えなくなった場合は、公式リリースの SHA-256 固定に切り替えます。
+
+### Codespaces / Live Share・ローカルホストの構成
+
+| 項目 | 内容と理由 |
+| --- | --- |
+| Live Share | `ms-vsliveshare.vsliveshare` をコンテナの拡張に追加し、`liveshare.guestApprovalRequired: true` を既定にした。ゲストはホストの言語サービスを使うため、Intelephense / PHPStan / PHPUnit / PHP Debug の拡張がホストのコンテナにあることが前提（従来どおり導入済み）。ゲストによるデバッグ・タスク・コマンド実行の許可は既定（無効）のまま |
+| `.vsls.json` | `.gitignore` 対象はツリーから隠すだけ、`.env` / `.env.*` は完全に除外（`.env.example` を除く）。devcontainer-typescript と同じ設定 |
+| `hostRequirements` | 2 コア / 4GB。Codespaces の最小マシンタイプで動作することを明示 |
+| `customizations.codespaces.openFiles` | Codespace 作成時に README を開く |
+| 基本ツール | ベースイメージには curl・busybox の less / vi だけがあり、Git・OpenSSH クライアント・bash の補完・tzdata はなかった。`git openssh-client less bash-completion tzdata github-cli` を追加（git の pager が使うオプションのため busybox ではない less） |
+| `/etc/gitconfig` | Alpine の git のシステム設定は `/etc/gitconfig`（CI で `git config --system` を確認）。github.com の SSH の URL を HTTPS に読み替え、日本語ファイル名をそのまま表示。SSH を使う場合の `/etc/devcontainer/gitconfig-ssh` も用意 |
+| github.com のホスト鍵 | `/etc/ssh/ssh_known_hosts`。指紋 3 件を CI が公式の値と照合 |
+| シェルの履歴とエイリアス | 名前付きボリューム `/commandhistory`。Alpine の bash は対話シェルで `/etc/bash/*.sh` を読むため、`/etc/bash/devcontainer.sh` に置いた（UID の変更やユーザーに依存しない） |
+| タイムゾーン | `containerEnv.TZ` にホストの `TZ`、なければ `Asia/Tokyo`。musl はタイムゾーンのデータを `/usr/share/zoneinfo` から読むため tzdata を追加。PHP の `date.timezone` は変えていない |
+| `.gitattributes` | `* text=auto eol=lf`。`.bat` / `.cmd` だけ CRLF。Windows でチェックアウトできないファイル名（末尾の空白・ドット、予約名、大文字小文字だけが違う名前など）はないことを確認 |
+| CI | コンテナのジョブを amd64（`ubuntu-latest`）と arm64（`ubuntu-24.04-arm`）の matrix にし、どちらも Xdebug のビルド・全チェック・Composer の監査・Trivy を実行。さらに devcontainers/ci で `devcontainer.json` から起動し、UID の更新・履歴ボリューム・`TZ`・`postCreateCommand` を確認。Windows / macOS では LF でのチェックアウトと、setup-php の PHP 8.5 での `composer check` を実行 |
+
+devcontainer-python の `make doctor`、コミット前フック、検査スクリプト一式は取り込んでいません。
+
+### 検証状況
+
+| 検証 | 結果 |
+| --- | --- |
+| Composer の更新 | PHP 8.5.13（`php:8.5-cli-alpine` の新しい digest）のコンテナで `composer update` を実行し、ロックを更新 |
+| テスト・解析・整形・監査 | PR の CI（amd64 / arm64 のコンテナ、Windows / macOS のホスト）で確認する |
+| GitHub CLI の公式配布物 | 2.107.0 の amd64 / arm64 の tar.gz を取得し、公式の `checksums.txt` と一致すること、静的リンクであることを確認（比較のため。採用はしていない） |
+| github.com のホスト鍵 | 3 件の指紋を公式の値と照合 |
+| CI 構文 | チェックサム検証済みの actionlint 1.7.12 で成功 |
+| イメージのビルド | 調査環境から Alpine のパッケージミラーに到達できないため、ローカルではビルドできない。amd64 / arm64 のビルド・同梱ツール・Trivy・Dev Container の起動は PR の CI で確認する |
+| Windows / macOS | PR の CI（windows-latest / macos-latest）で確認する |
+| 実機 | Docker Desktop（macOS / Windows）上での起動、Codespaces の作成、Live Share のセッションは未検証。上の「実機で確認する項目」を参照 |

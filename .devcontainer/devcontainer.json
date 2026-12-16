@@ -6,6 +6,16 @@
   },
   "remoteUser": "vscode",
   "updateRemoteUserUID": true,
+  "hostRequirements": {
+    "cpus": 2,
+    "memory": "4gb"
+  },
+  "mounts": [
+    "source=devcontainer-php-history-${devcontainerId},target=/commandhistory,type=volume"
+  ],
+  "containerEnv": {
+    "TZ": "${localEnv:TZ:Asia/Tokyo}"
+  },
   "postCreateCommand": [
     "sh",
     ".devcontainer/post-create.sh"
@@ -18,12 +28,19 @@
         "EditorConfig.EditorConfig",
         "junstyle.php-cs-fixer",
         "SanderRonde.phpstan-vscode",
-        "recca0120.vscode-phpunit"
+        "recca0120.vscode-phpunit",
+        "ms-vsliveshare.vsliveshare"
       ],
       "settings": {
         "php.validate.executablePath": "/usr/local/bin/php",
-        "phpunit.php": "/usr/local/bin/php"
+        "phpunit.php": "/usr/local/bin/php",
+        "liveshare.guestApprovalRequired": true
       }
+    },
+    "codespaces": {
+      "openFiles": [
+        "README.md"
+      ]
     }
   },
   "workspaceMount": "source=${localWorkspaceFolder},target=/workspaces/devcontainer-php,type=bind",
