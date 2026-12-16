@@ -150,6 +150,8 @@ Composer の依存は `composer update --with-all-dependencies` で更新しま�
 | Alpine の `github-cli`（community） | Alpine 3.25: 2.106.0（3.24 では 2.97.0 のまま） | Alpine の署名鍵で apk が検証。amd64 / arm64 とも同じ手順 | ベースイメージの更新と `apk upgrade` で追従。Alpine の安定版の間は版が固定され、修正は再ビルドで入る |
 | GitHub の公式リリース（tar.gz） | 2.107.0（2026-12-10） | 公式の `checksums.txt` の SHA-256 をアーキテクチャごとに Dockerfile に固定（静的リンクの Go バイナリで musl でも動く） | Dependabot の対象外。版と 2 つの SHA-256 を手動で更新 |
 
+Trivy は OS パッケージに含まれるファイルを言語パッケージとしては検査しないため、Alpine の `gh` は Alpine のセキュリティ DB（`github-cli` パッケージ単位）で検査され、組み込まれた Go モジュールごとの検査にはなりません。公式の tar.gz なら Go バイナリとして検査されますが、Dependabot で更新されないため修正の取り込みが手動になります。
+
 公式リリースとの差は 1 つの minor 版だけで、署名の検証と更新を Alpine のパッケージ管理に任せられるため、Alpine の `github-cli` を採用しました。devcontainer-typescript で公式の apt リポジトリを使ったのは Debian の `gh` が大きく遅れているためで、Alpine 3.25 にはこの事情がありません。Alpine 3.24 で 2.97.0 に留まったように安定版の間は版が進まないため、Alpine の版が公式から大きく遅れ、必要な機能が使えなくなった場合は、公式リリースの SHA-256 固定に切り替えます。
 
 ### Codespaces / Live Share・ローカルホストの構成
@@ -175,10 +177,12 @@ devcontainer-python の `make doctor`、コミット前フック、検査スク�
 | 検証 | 結果 |
 | --- | --- |
 | Composer の更新 | PHP 8.5.13（`php:8.5-cli-alpine` の新しい digest）のコンテナで `composer update` を実行し、ロックを更新 |
-| テスト・解析・整形・監査 | PR の CI（amd64 / arm64 のコンテナ、Windows / macOS のホスト）で確認する |
+| テスト・解析・整形・監査 | 調査環境の PHP 8.5.13（公式イメージ、Xdebug なし）で `composer validate --strict`・`check-platform-reqs --lock`・`composer check`（**46 テスト・59 アサーション**、PHPStan エラー 0、整形差分 0／39 ファイル）・`composer audit --locked`（0 件）が成功。PR の CI でも amd64 / arm64 のコンテナと Windows / macOS のホストで同じ結果 |
 | GitHub CLI の公式配布物 | 2.107.0 の amd64 / arm64 の tar.gz を取得し、公式の `checksums.txt` と一致すること、静的リンクであることを確認（比較のため。採用はしていない） |
 | github.com のホスト鍵 | 3 件の指紋を公式の値と照合 |
 | CI 構文 | チェックサム検証済みの actionlint 1.7.12 で成功 |
-| イメージのビルド | 調査環境から Alpine のパッケージミラーに到達できないため、ローカルではビルドできない。amd64 / arm64 のビルド・同梱ツール・Trivy・Dev Container の起動は PR の CI で確認する |
-| Windows / macOS | PR の CI（windows-latest / macos-latest）で確認する |
+| イメージのビルド | 調査環境から Alpine のパッケージミラーに到達できないため、ローカルではビルドできない。PR の CI で amd64 / arm64 ともビルド（Xdebug を含む）に成功し、Alpine 3.25.1、git 2.56.1、gh 2.106.0、OpenSSH 10.6p2、less 710、Live Share の前提ライブラリ、`/etc/gitconfig`、ホスト鍵の指紋、`TZ` を確認 |
+| Trivy | PR の CI（Trivy 0.77.0、HIGH/CRITICAL、未修正も対象）で amd64 / arm64 とも検出 0 件。例外は 0 件のまま |
+| Dev Container の起動 | PR の CI で devcontainers/ci により `devcontainer.json` から起動し、`vscode` ユーザーの UID 更新、`TZ`（JST）、履歴ボリュームと `HISTFILE`、`postCreateCommand`、`composer check` を amd64 / arm64 で確認 |
+| Windows / macOS | PR の CI（windows-latest / macos-latest）で LF でのチェックアウトと、setup-php の PHP 8.5 での `composer check` を確認 |
 | 実機 | Docker Desktop（macOS / Windows）上での起動、Codespaces の作成、Live Share のセッションは未検証。上の「実機で確認する項目」を参照 |
