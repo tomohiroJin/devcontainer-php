@@ -232,4 +232,6 @@ amd64 / arm64 の両方で、`gh --version` が `gh version 2.108.0` で始ま�
 | 検証 | 結果 |
 | --- | --- |
 | gh のビルド手順 | 調査環境で `v2.108.0` を `--depth 1` で clone し、`HEAD` が `2f28d66fec4786d7e0fe6e549407932b73435b81` であることを確認。Go 1.27.5 で同じオプションでビルドし、`gh version 2.108.0`、静的リンク、`go version -m` で x/net v0.64.0・`vcs.modified=false`・`CGO_ENABLED=0` を確認。ステージ内の確認コマンドも同じ結果で成功 |
-| イメージのビルド | 調査環境では Docker デーモンを使えないため、ローカルではビルドしていない。PR の CI で確認する |
+| イメージのビルド | 調査環境では Docker デーモンを使えないため、ローカルではビルドしていない。PR #23 の CI で amd64 / arm64 ともビルドに成功し、`gh-build` ステージの確認（コミット・無変更・x/net v0.64.0・`CGO_ENABLED=0`）も通過 |
+| 同梱ツール・Dev Container の起動 | PR #23 の CI で amd64 / arm64 とも、Alpine のコンテナで `gh version 2.108.0`、`/usr/local/bin/gh`、`github-cli` パッケージなし、bash の補完ファイルを確認。`devcontainer.json` から起動したコンテナでも `gh version 2.108.0` |
+| Trivy | PR #23 の CI（Trivy 0.77.0、HIGH/CRITICAL、未修正も対象）で amd64 / arm64 とも、Alpine 3.25.1 の OS パッケージ 0 件、`usr/local/bin/gh`（gobinary）0 件。例外は 0 件のまま |
