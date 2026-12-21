@@ -1,4 +1,38 @@
 # syntax=docker/dockerfile:1
+
+# GitHub CLI (gh), built from the unmodified source of the official release.
+# Alpine's github-cli package (2.106.0 in Alpine 3.25) and every gh release up
+# to 2.107.0 contain golang.org/x/net v0.63.0, which has two High findings fixed
+# in v0.64.0 (CVE-2026-97044, CVE-2026-97047). gh 2.108.0 pins x/net v0.64.0 in
+# its own go.mod, so no dependency is changed here. Once Alpine's package ships
+# gh >= 2.108.0 (x/net >= v0.64.0), return to it and drop this stage (see
+# docs/maintenance.md). The tag is checked against its commit, go.sum (verified
+# against the Go checksum database) pins every module, and the build fails if
+# the source tree is modified or the binary's x/net is not the pinned version.
+# CGO_ENABLED=0 makes a static binary, which runs on Alpine (musl).
+# Dependabot updates the golang image digest but not GH_VERSION / GH_COMMIT.
+FROM golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c AS gh-build
+ARG GH_VERSION=2.108.0
+ARG GH_COMMIT=2f28d66fec4786d7e0fe6e549407932b73435b81
+ARG GH_XNET_VERSION=v0.64.0
+# The optional CA secret supports managed HTTPS proxies without disabling TLS
+# (git reads GIT_SSL_CAINFO, Go reads SSL_CERT_FILE).
+RUN --mount=type=secret,id=proxy_ca \
+    set -eux; \
+    if [ -f /run/secrets/proxy_ca ]; then export GIT_SSL_CAINFO=/run/secrets/proxy_ca SSL_CERT_FILE=/run/secrets/proxy_ca; fi; \
+    git clone --quiet --depth 1 --branch "v$GH_VERSION" https://github.com/cli/cli /src/gh; \
+    cd /src/gh; \
+    test "$(git rev-parse HEAD)" = "$GH_COMMIT"; \
+    CGO_ENABLED=0 go build -trimpath \
+        -ldflags "-s -w -X github.com/cli/cli/v2/internal/build.Version=$GH_VERSION" \
+        -o /out/gh ./cmd/gh; \
+    test -z "$(git status --porcelain)"; \
+    /out/gh --version; \
+    go version -m /out/gh > /tmp/gh-buildinfo; \
+    grep -Eq "golang.org/x/net[[:space:]]+$GH_XNET_VERSION[[:space:]]" /tmp/gh-buildinfo; \
+    grep -Eq "vcs.revision=$GH_COMMIT\$" /tmp/gh-buildinfo; \
+    grep -Eq 'vcs.modified=false$' /tmp/gh-buildinfo; \
+    grep -Eq 'CGO_ENABLED=0$' /tmp/gh-buildinfo
 FROM composer:2.11.4@sha256:872f2298b722b665f5f3e6d8589d77fdc37f509da946e6835e59d08b86d0f9d6 AS composer
 FROM php:8.5-cli-alpine@sha256:c54fcd638019740b617a4cd28eb489d98bb09ee0f29c125e36a83391a9505a7a AS extensions
 
@@ -26,8 +60,6 @@ FROM php:8.5-cli-alpine@sha256:c54fcd638019740b617a4cd28eb489d98bb09ee0f29c125e3
 # - git, openssh-client, less, bash, bash-completion, unzip, tzdata: everyday
 #   tools (curl is already in the base image). busybox's less lacks options
 #   that git's pager uses, hence the real less. tzdata makes TZ work.
-# - github-cli: the GitHub CLI (gh). Alpine's package is used instead of the
-#   release tarball; see docs/maintenance.md for the comparison.
 # - shadow: usermod/groupmod for updateRemoteUserUID.
 # - libgcc, libstdc++: VS Code Server on Alpine.
 # - icu-libs, icu-data-full, krb5-libs, libssl3, zlib: native libraries of the
@@ -37,7 +69,7 @@ RUN --mount=type=secret,id=proxy_ca \
     if [ -f /run/secrets/proxy_ca ]; then export SSL_CERT_FILE=/run/secrets/proxy_ca; fi; \
     apk upgrade --no-cache; \
     apk add --no-cache \
-        bash bash-completion git github-cli less openssh-client shadow tzdata unzip \
+        bash bash-completion git less openssh-client shadow tzdata unzip \
         libgcc libstdc++ \
         icu-data-full icu-libs krb5-libs libssl3 zlib; \
     addgroup -g 1000 vscode; \
@@ -47,6 +79,10 @@ RUN --mount=type=secret,id=proxy_ca \
 COPY --from=extensions /usr/local/lib/php/extensions/ /usr/local/lib/php/extensions/
 COPY --from=extensions /usr/local/etc/php/conf.d/ /usr/local/etc/php/conf.d/
 COPY --from=composer /usr/bin/composer /usr/local/bin/composer
+# GitHub CLI from the gh-build stage. Alpine's github-cli package also installed
+# bash completion (github-cli-bash-completion); generate the same file here.
+COPY --from=gh-build /out/gh /usr/local/bin/gh
+RUN gh completion -s bash > /usr/share/bash-completion/completions/gh
 COPY --chmod=0644 .devcontainer/xdebug.ini /usr/local/etc/php/conf.d/zz-xdebug.ini
 
 # Git defaults (/etc/gitconfig is the system config of Alpine's git) and the

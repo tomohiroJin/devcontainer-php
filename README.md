@@ -53,7 +53,7 @@ GitHub のリポジトリページで **Code → Codespaces → Create codespace
 
 ## Git と GitHub CLI
 
-コンテナには Git、OpenSSH クライアント、**GitHub CLI（`gh`）**、curl、less、bash の補完が入っています。いずれも Alpine の署名付きパッケージです（`gh` を Alpine のパッケージにした理由は [記録](docs/maintenance.md#github-cli-の導入元) を参照）。
+コンテナには Git、OpenSSH クライアント、**GitHub CLI（`gh`）**、curl、less、bash の補完が入っています。`gh` 以外は Alpine の署名付きパッケージです。`gh` は公式リリース 2.108.0 のソースを Dockerfile の `gh-build` ステージでビルドし（タグをコミット ID と照合、ソースは無変更）、`/usr/local/bin/gh` に置いています。Alpine の `github-cli`（2.106.0）を含む gh 2.107.0 以前は `golang.org/x/net` v0.63.0 を含み、HIGH 2件があるためで、Alpine のパッケージが gh 2.108.0 以上になったら戻します（[記録](docs/maintenance.md#github-cli-をソースからビルドする理由)）。
 
 - **名前とメールアドレス**: VS Code がホストの `~/.gitconfig` をコンテナにコピーします。ホストで未設定の場合（Windows で設定が WSL と Windows の片側にしかない場合、`~/.config/git/config` や `[include]` に書いている場合を含む）は、コンテナで `git config --global user.name` / `user.email` を設定してください。コンテナを作り直すと消えるので、ホスト側にも設定しておくと確実です。
 - **HTTPS の認証**: VS Code がホストの認証情報をコンテナに中継します。うまくいかないときは、コンテナで次を実行すると、Git が `gh` の認証を使います。Codespaces では認証情報が最初から用意されています。
@@ -139,10 +139,11 @@ PHP_CodeSniffer / Psalm も一般的な選択肢ですが、今回は整形を P
 
 `composer.lock` をコミットし、通常の導入には `composer install` を使います。
 PHP と Composer のベースイメージは digest、Xdebug は Dockerfile の `XDEBUG_VERSION` で固定します。
+GitHub CLI は Dockerfile の `GH_VERSION` / `GH_COMMIT`（とビルドに使う `golang` イメージの digest）で固定します。
 OS パッケージはビルド時にセキュリティ更新を取得するため、再ビルドでパッチレベルが変わる場合があります。
 
 Dependabot が Composer・Docker・GitHub Actions の更新 PR を週次で作成します。
-Xdebug の固定値と VS Code 拡張の互換性は手動でも確認します。
+Xdebug の固定値、GitHub CLI の `GH_VERSION` / `GH_COMMIT`（Dependabot は追従しません。`golang` イメージの digest だけが更新対象）と VS Code 拡張の互換性は手動で確認します。
 更新時は以下を実施し、ロックファイルと検証結果を一緒にレビューします。
 
 ```bash
@@ -159,6 +160,7 @@ Windows / macOS では、LF でのチェックアウトと、ホストの PHP 8.
 検出結果は無視せず、修正または期限付きの例外判断を行ってください。
 
 TLS 検査プロキシがある環境では、信頼済みの CA バンドルを BuildKit secret `proxy_ca` として渡せます。
+この secret は Xdebug の取得、`apk`、GitHub CLI のビルド（`github.com` からの clone と、Go のモジュールの取得・検証: `proxy.golang.org` / `sum.golang.org`）で使います。
 証明書の検証は有効のままです。実行時の Composer にも環境に応じた CA を読み取り専用で渡してください。
 
 ```bash

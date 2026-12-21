@@ -48,7 +48,12 @@ jobs:
         run: |
           docker run --rm php-dev:ci bash -ec '
             git --version
+            # GitHub CLI: the gh-build stage (source build), not the github-cli package.
             gh --version
+            gh --version | grep -qE "^gh version 2\.108\.0( |\$)"
+            test "$(command -v gh)" = /usr/local/bin/gh
+            if apk info -e github-cli > /dev/null; then exit 1; fi
+            test -s /usr/share/bash-completion/completions/gh
             ssh -V
             less --version | head -n 1
             curl --version | head -n 1
@@ -109,6 +114,7 @@ jobs:
             touch /commandhistory/.bash_history
             bash -ic 'test "$HISTFILE" = /commandhistory/.bash_history && type gs' < /dev/null
             gh --version
+            gh --version | grep -qE '^gh version 2\.108\.0( |$)'
             composer check
 
   host:
