@@ -152,6 +152,8 @@ Composer の依存は `composer update --with-all-dependencies` で更新しま�
 
 Trivy は OS パッケージに含まれるファイルを言語パッケージとしては検査しないため、Alpine の `gh` は Alpine のセキュリティ DB（`github-cli` パッケージ単位）で検査され、組み込まれた Go モジュールごとの検査にはなりません。公式の tar.gz なら Go バイナリとして検査されますが、Dependabot で更新されないため修正の取り込みが手動になります。
 
+**2026-12-21 追記**: 下記「[GitHub CLI をソースからビルドする理由](#github-cli-をソースからビルドする理由)」のとおり、公式リリースのソースからのビルドに変更しました。以下は 2026-12-16 時点の判断の記録です。
+
 公式リリースとの差は 1 つの minor 版だけで、署名の検証と更新を Alpine のパッケージ管理に任せられるため、Alpine の `github-cli` を採用しました。devcontainer-typescript で公式の apt リポジトリを使ったのは Debian の `gh` が大きく遅れているためで、Alpine 3.25 にはこの事情がありません。Alpine 3.24 で 2.97.0 に留まったように安定版の間は版が進まないため、Alpine の版が公式から大きく遅れ、必要な機能が使えなくなった場合は、公式リリースの SHA-256 固定に切り替えます。
 
 ### Codespaces / Live Share・ローカルホストの構成
@@ -186,3 +188,50 @@ devcontainer-python の `make doctor`、コミット前フック、検査スク�
 | Dev Container の起動 | PR の CI で devcontainers/ci により `devcontainer.json` から起動し、`vscode` ユーザーの UID 更新、`TZ`（JST）、履歴ボリュームと `HISTFILE`、`postCreateCommand`、`composer check` を amd64 / arm64 で確認 |
 | Windows / macOS | PR の CI（windows-latest / macos-latest）で LF でのチェックアウトと、setup-php の PHP 8.5 での `composer check` を確認 |
 | 実機 | Docker Desktop（macOS / Windows）上での起動、Codespaces の作成、Live Share のセッションは未検証。上の「実機で確認する項目」を参照 |
+
+## 2026-12-21 の更新（GitHub CLI のソースビルド）
+
+関連: Issue #21
+
+### GitHub CLI をソースからビルドする理由
+
+- main の CI（2026-12-21）で、イメージの `gh` は Alpine 3.25 の `github-cli` の **2.106.0** でした。
+- gh 2.107.0 以前は `golang.org/x/net` **v0.63.0** でビルドされており、v0.64.0 で修正された HIGH 2件（CVE-2026-97044、CVE-2026-97047）を含みます。
+- gh **2.108.0**（2026-12-16 リリース）は `go.mod` で x/net v0.64.0 を指定しています（タグ `v2.108.0` の `go.mod` で確認）。そのため依存を変更せず、そのままビルドすれば修正版が入ります。
+- Alpine の安定版の `github-cli` は 2.106.0 のままで、修正版を待つ手段がありません。
+- 2026-12-16 の記録では Trivy の検出を 0 件としていましたが、これは Trivy が OS パッケージ内の Go バイナリを Go モジュールとしては検査しないためで、脆弱な x/net がなかったわけではありません。`/usr/local/bin/gh` に置いたバイナリは apk の管理外なので、Trivy が Go バイナリとして組み込みモジュールごとに検査します（HIGH / CRITICAL は従来どおり CI を失敗させます）。
+
+| 候補 | 版（2026-12-21） | x/net | 検証 | 更新 |
+| --- | --- | --- | --- | --- |
+| Alpine の `github-cli`（community） | 2.106.0 | v0.63.0（HIGH 2件） | Alpine の署名鍵で apk が検証 | ベースイメージの更新と `apk upgrade`。安定版の間は版が進まない |
+| GitHub の公式リリース（tar.gz） | 2.108.0 | v0.64.0（同じ `go.mod` からビルド） | 公式の `checksums.txt` の SHA-256 をアーキテクチャごとに固定 | Dependabot の対象外。版と 2 つの SHA-256 を手動で更新 |
+| **公式リリースのソースからビルド（採用）** | 2.108.0 | v0.64.0（ビルド時に確認） | タグをコミット ID と照合、`go.sum`（Go のチェックサムデータベースで検証）で全モジュールを固定、ビルド後に x/net の版・コミット・無変更を確認 | Dependabot は `golang` イメージの digest だけを更新。`GH_VERSION` / `GH_COMMIT` と CI の期待値は手動で更新 |
+
+修正だけを見れば公式の tar.gz（2.108.0）でも同じ x/net が入ります。ソースビルドを選んだのは、devcontainer-java と同じ方式に揃え、入る依存の版をビルドの中で確認できるためです。代わりに、ビルド時間（Go のビルドがアーキテクチャごとに数分）と、ビルド用の `golang` イメージの取得が増えます。
+
+### Dockerfile の `gh-build` ステージ
+
+- `golang:1.27.5-trixie` を digest で固定（gh 2.108.0 の `go.mod` は `go 1.27.3` / `toolchain go1.27.5`）。
+- `ARG GH_VERSION=2.108.0`、`ARG GH_COMMIT=2f28d66fec4786d7e0fe6e549407932b73435b81`。タグ `v2.108.0` は軽量タグで、`git ls-remote` の値と clone 後の `git rev-parse HEAD` が同じコミットを指す。`--depth 1` で clone し、`HEAD` が `GH_COMMIT` と一致しなければ失敗する。
+- `CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/cli/cli/v2/internal/build.Version=$GH_VERSION"` で静的リンクのバイナリを作る（musl の Alpine でも動く。CI の Alpine のコンテナで実行して確認）。
+- ビルド後、`git status --porcelain` が空（ソースを変更していない）で、`go version -m` の x/net が `GH_XNET_VERSION`（v0.64.0）、`vcs.revision` が `GH_COMMIT`、`vcs.modified=false`、`CGO_ENABLED=0` であることを確認し、1 つでも違えばビルドを失敗させる。パッチは当てない。
+- 最終ステージに `/usr/local/bin/gh` としてコピーし、apk の `github-cli` は外した。Alpine のパッケージが入れていた bash の補完（`github-cli-bash-completion`）は、`gh completion -s bash` で `/usr/share/bash-completion/completions/gh` に生成する。パッケージの依存（`git`）は明示して入れている。man ページ（`-doc`）はもともと入っていない。
+- ほかのステージと同じく、BuildKit secret `proxy_ca` があれば git（`GIT_SSL_CAINFO`）と Go（`SSL_CERT_FILE`）の CA として使う。なくても動く（CI は secret なし）。
+
+### CI の確認
+
+amd64 / arm64 の両方で、`gh --version` が `gh version 2.108.0` で始まること、`gh` が `/usr/local/bin/gh` であること、apk の `github-cli` が入っていないこと、bash の補完ファイルがあることを確認します。`devcontainer.json` から起動したコンテナでも版を確認します。
+
+### 手動の保守項目と戻す条件
+
+- Dependabot の docker 更新は `FROM` のイメージ（ここでは `golang` の digest）だけを対象にし、`ARG GH_VERSION` / `GH_COMMIT` は追従できません。gh の新しいリリースは手動で確認し、`GH_VERSION`・`GH_COMMIT`（`git ls-remote https://github.com/cli/cli 'refs/tags/vX.Y.Z' 'refs/tags/vX.Y.Z^{}'` で、注釈付きタグなら `^{}` の値）・CI の期待値（`.github/workflows/ci.yml` の 2 か所）を一緒に更新します。新しい版の `go.mod` の `toolchain` が `golang` イメージより新しい場合はイメージも更新し、x/net の版が変わったら `GH_XNET_VERSION` も更新します。
+- **Alpine のパッケージに戻す条件**: Alpine（ベースイメージの系列）の `github-cli` が gh 2.108.0 以上（x/net v0.64.0 以上）になったら、`gh-build` ステージ・`COPY --from=gh-build`・補完の生成を削除し、`apk add` に `github-cli` を戻して、CI の `gh` の確認（パスと版）を更新します。
+
+### 検証状況
+
+| 検証 | 結果 |
+| --- | --- |
+| gh のビルド手順 | 調査環境で `v2.108.0` を `--depth 1` で clone し、`HEAD` が `2f28d66fec4786d7e0fe6e549407932b73435b81` であることを確認。Go 1.27.5 で同じオプションでビルドし、`gh version 2.108.0`、静的リンク、`go version -m` で x/net v0.64.0・`vcs.modified=false`・`CGO_ENABLED=0` を確認。ステージ内の確認コマンドも同じ結果で成功 |
+| イメージのビルド | 調査環境では Docker デーモンを使えないため、ローカルではビルドしていない。PR #23 の CI で amd64 / arm64 ともビルドに成功し、`gh-build` ステージの確認（コミット・無変更・x/net v0.64.0・`CGO_ENABLED=0`）も通過 |
+| 同梱ツール・Dev Container の起動 | PR #23 の CI で amd64 / arm64 とも、Alpine のコンテナで `gh version 2.108.0`、`/usr/local/bin/gh`、`github-cli` パッケージなし、bash の補完ファイルを確認。`devcontainer.json` から起動したコンテナでも `gh version 2.108.0` |
+| Trivy | PR #23 の CI（Trivy 0.77.0、HIGH/CRITICAL、未修正も対象）で amd64 / arm64 とも、Alpine 3.25.1 の OS パッケージ 0 件、`usr/local/bin/gh`（gobinary）0 件。例外は 0 件のまま |
