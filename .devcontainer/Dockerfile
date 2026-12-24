@@ -33,7 +33,7 @@ RUN --mount=type=secret,id=proxy_ca \
     grep -Eq "vcs.revision=$GH_COMMIT\$" /tmp/gh-buildinfo; \
     grep -Eq 'vcs.modified=false$' /tmp/gh-buildinfo; \
     grep -Eq 'CGO_ENABLED=0$' /tmp/gh-buildinfo
-FROM composer:2.11.4@sha256:872f2298b722b665f5f3e6d8589d77fdc37f509da946e6835e59d08b86d0f9d6 AS composer
+FROM composer:2.11.4@sha256:e9b7acaf51666397cca0df2e570b7e1bf01a3bb8154737244025b6e215baaa0e AS composer
 FROM php:8.5-cli-alpine@sha256:c54fcd638019740b617a4cd28eb489d98bb09ee0f29c125e36a83391a9505a7a AS extensions
 
 ARG XDEBUG_VERSION=3.5.3
