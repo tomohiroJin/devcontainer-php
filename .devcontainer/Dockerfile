@@ -11,7 +11,7 @@
 # the source tree is modified or the binary's x/net is not the pinned version.
 # CGO_ENABLED=0 makes a static binary, which runs on Alpine (musl).
 # Dependabot updates the golang image digest but not GH_VERSION / GH_COMMIT.
-FROM golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c AS gh-build
+FROM golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS gh-build
 ARG GH_VERSION=2.108.0
 ARG GH_COMMIT=2f28d66fec4786d7e0fe6e549407932b73435b81
 ARG GH_XNET_VERSION=v0.64.0
